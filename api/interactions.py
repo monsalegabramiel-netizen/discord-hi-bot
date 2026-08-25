@@ -1,42 +1,46 @@
-from flask import Flask, request, jsonify
-import os
+from http.server import BaseHTTPRequestHandler
+import json, os
 from nacl.signing import VerifyKey
-from nacl.exceptions import BadSignatureError
-import requests
-
-app = Flask(__name__)
 
 PUBLIC_KEY = os.getenv("DISCORD_PUBLIC_KEY")
 
-@app.route("/api/interactions", methods=["POST"])
-def interactions():
-    signature = request.headers.get("X-Signature-Ed25519")
-    timestamp = request.headers.get("X-Signature-Timestamp")
-    body = request.get_data(as_text=True)
+class handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length).decode('utf-8')
+        signature = self.headers.get("X-Signature-Ed25519")
+        timestamp = self.headers.get("X-Signature-Timestamp")
 
-    try:
-        verify_key = VerifyKey(bytes.fromhex(PUBLIC_KEY))
-        verify_key.verify(f"{timestamp}{body}".encode(), bytes.fromhex(signature))
-    except Exception:
-        return "invalid request signature", 401
+        try:
+            verify_key = VerifyKey(bytes.fromhex(PUBLIC_KEY))
+            verify_key.verify(f"{timestamp}{body}".encode(), bytes.fromhex(signature))
+        except Exception:
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(b"invalid signature")
+            return
 
-    data = request.json
-    if data["type"] == 1:  # PING
-        return jsonify({"type": 1})
+        data = json.loads(body)
+        
+        # PING
+        if data["type"] == 1:
+            self.send_response(200)
+            self.send_header('Content-type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({"type": 1}).encode())
+            return
 
-    if data["type"] == 2:  # SLASH COMMAND
-        if data["data"]["name"] == "hi":
-            return jsonify({
+        # /hi command
+        if data["type"] == 2:
+            response = {
                 "type": 4,
                 "data": {
-                    "content": "https://i.imgur.com/8Km9tLL.png",
-                    "embeds": [{
-                        "image": {"url": "https://i.imgur.com/8Km9tLL.png"}
-                    }]
+                    "content": "hi",
+                    "embeds": [{"image": {"url": "https://i.imgur.com/8Km9tLL.png"}}]
                 }
-            })
-
-    return jsonify({"type": 4, "data": {"content": "unknown"}})
-
-# Vercel needs this
-app = app
+            }
+            self.send_response(200)
+            self.send_header('Content-type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode())
+            return
