@@ -1,46 +1,42 @@
-from fastapi import FastAPI, Request, Response
+from flask import Flask, request, jsonify
+import os
 from nacl.signing import VerifyKey
 from nacl.exceptions import BadSignatureError
-import os
-import json
+import requests
 
-app = FastAPI()
+app = Flask(__name__)
+
 PUBLIC_KEY = os.getenv("DISCORD_PUBLIC_KEY")
 
-@app.post("/api/interactions")
-async def handle_interaction(request: Request):
+@app.route("/api/interactions", methods=["POST"])
+def interactions():
     signature = request.headers.get("X-Signature-Ed25519")
     timestamp = request.headers.get("X-Signature-Timestamp")
-    body = await request.body()
+    body = request.get_data(as_text=True)
 
-    # Verify it's from Discord
-    if PUBLIC_KEY:
-        try:
-            vk = VerifyKey(bytes.fromhex(PUBLIC_KEY))
-            vk.verify(f"{timestamp}".encode() + body, bytes.fromhex(signature))
-        except BadSignatureError:
-            return Response(status_code=401, content="bad sig")
+    try:
+        verify_key = VerifyKey(bytes.fromhex(PUBLIC_KEY))
+        verify_key.verify(f"{timestamp}{body}".encode(), bytes.fromhex(signature))
+    except Exception:
+        return "invalid request signature", 401
 
-    data = json.loads(body)
+    data = request.json
+    if data["type"] == 1:  # PING
+        return jsonify({"type": 1})
 
-    # 1 = Discord PING
-    if data["type"] == 1:
-        return {"type": 1}
+    if data["type"] == 2:  # SLASH COMMAND
+        if data["data"]["name"] == "hi":
+            return jsonify({
+                "type": 4,
+                "data": {
+                    "content": "https://i.imgur.com/8Km9tLL.png",
+                    "embeds": [{
+                        "image": {"url": "https://i.imgur.com/8Km9tLL.png"}
+                    }]
+                }
+            })
 
-    # 3 = Button clicked
-    if data["type"] == 3:
-        user = data.get("member", {}).get("user") or data.get("user")
-        user_id = user["id"]
-        # type 4 = reply in channel
-        return {
-            "type": 4,
-            "data": {
-                "content": f"hi hello <@{user_id}>! 👋 thanks for clicking",
-                "allowed_mentions": {"parse": ["users"]}
-            }
-        }
-
-    return {"type": 4, "data": {"content": "hello"}}
+    return jsonify({"type": 4, "data": {"content": "unknown"}})
 
 # Vercel needs this
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
+app = app
